@@ -5,7 +5,7 @@ export const DEFAULT_EXAM_SETTINGS: Omit<ExamSettings, 'updatedAt'> = {
   subject: 'Desain Komunikasi Visual (DKV)',
   gradeLevel: 'Kelas X SMK',
   durationMinutes: 90,
-  passingScore: 75,
+  passingScore: 70,
   maxViolations: 3,
   shuffleQuestions: false,
   isExamActive: true,

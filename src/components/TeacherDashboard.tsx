@@ -888,7 +888,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   onChange={(e) =>
                     setSettingsForm({
                       ...settingsForm,
-                      passingScore: Number(e.target.value) || 75,
+                      passingScore: Number(e.target.value) || 70,
                     })
                   }
                   className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm font-mono tabular-nums"

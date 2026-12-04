@@ -72,7 +72,7 @@ export const TeacherPinModal: React.FC<TeacherPinModalProps> = ({
                 setPin(e.target.value);
                 if (error) setError('');
               }}
-              placeholder="Contoh: Guru123"
+              placeholder="Masukkan PIN akses guru"
               autoFocus
               className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#0F5C58] focus:border-[#0F5C58]"
             />
