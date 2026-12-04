@@ -30,13 +30,21 @@ import {
 } from '../types/exam';
 import { evaluateExam, parseQuestionsFromDocumentText } from '../utils/grading';
 
+interface AuthErrorState {
+  code: string;
+  message: string;
+  canTryNewTab: boolean;
+}
+
 interface TeacherDashboardProps {
   user: User | null;
   isAdminUser: boolean;
+  authError: AuthErrorState | null;
   sessions: ExamSession[];
   questions: Question[];
   settings: ExamSettings;
   onSignIn: () => Promise<User | null>;
+  onSignInRedirect: () => Promise<void>;
   onSeedDefaultQuestions: () => Promise<void>;
   onSaveQuestion: (
     q: Omit<Question, 'createdAt' | 'updatedAt'>,
@@ -60,10 +68,12 @@ type TeacherTab = 'monitor' | 'questions' | 'settings';
 export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   user,
   isAdminUser,
+  authError,
   sessions,
   questions,
   settings,
   onSignIn,
+  onSignInRedirect,
   onSeedDefaultQuestions,
   onSaveQuestion,
   onDeleteQuestion,
@@ -361,27 +371,54 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
       {/* Auth Warning if not signed in as registered Teacher Google Account */}
       {!isAdminUser && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-            <div className="text-sm text-amber-900">
-              <p className="font-semibold">
-                Sinkronisasi Firebase Guru Memerlukan Verifikasi Akun Guru
-              </p>
-              <p className="text-xs text-amber-800 mt-0.5">
-                {user
-                  ? `Saat ini Anda masuk sebagai ${user.email}. Masuk dengan akun guru terdaftar (${BOOTSTRAPPED_TEACHER_EMAIL}) untuk membaca seluruh sesi siswa lintas perangkat dan menulis perubahan bank soal ke Firestore.`
-                  : `Silakan masuk menggunakan akun Google guru (${BOOTSTRAPPED_TEACHER_EMAIL}) agar data pemantauan real-time dan manajemen soal tersinkron ke Firestore.`}
-              </p>
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="text-sm text-amber-900">
+                <p className="font-semibold">
+                  Sinkronisasi Firebase Guru Memerlukan Verifikasi Akun Guru
+                </p>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  {user
+                    ? `Saat ini Anda masuk sebagai ${user.email}. Masuk dengan akun guru terdaftar (${BOOTSTRAPPED_TEACHER_EMAIL}) untuk membaca seluruh sesi siswa lintas perangkat dan menulis perubahan bank soal ke Firestore.`
+                    : `Silakan masuk menggunakan akun Google guru (${BOOTSTRAPPED_TEACHER_EMAIL}) agar data pemantauan real-time dan manajemen soal tersinkron ke Firestore.`}
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => void onSignIn()}
+              className="px-4 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Verifikasi Google Guru
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void onSignIn()}
-            className="px-4 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Verifikasi Google Guru
-          </button>
+
+          {authError && (
+            <div className="bg-white border border-amber-300 rounded-lg p-3 text-xs text-amber-950 space-y-2">
+              <p className="font-medium text-red-700">{authError.message}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                {authError.canTryNewTab && (
+                  <a
+                    href={typeof window !== 'undefined' ? window.location.href : '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 bg-amber-50 border border-amber-300 text-amber-900 font-semibold rounded hover:bg-amber-100 transition-colors"
+                  >
+                    Buka di Tab Baru
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void onSignInRedirect()}
+                  className="px-2.5 py-1 bg-amber-50 border border-amber-300 text-amber-900 font-semibold rounded hover:bg-amber-100 transition-colors cursor-pointer"
+                >
+                  Coba Login Redirect
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

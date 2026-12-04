@@ -27,8 +27,11 @@ import {
   OperationType,
   auth,
   db,
+  formatAuthError,
+  getRedirectResult,
   googleProvider,
   handleFirestoreError,
+  signInWithRedirect,
 } from './firebase';
 import {
   AppView,
@@ -48,11 +51,57 @@ import { TeacherPinModal } from './components/TeacherPinModal';
 import { TeacherDashboard } from './components/TeacherDashboard';
 
 const FALLBACK_QUESTIONS: Question[] = INITIAL_DKV_QUESTIONS.map((q) => ({ ...q }));
+const LOCAL_SESSIONS_KEY = 'psas_hidayatullah_local_sessions_v1';
+const LOCAL_CHANNEL_NAME = 'psas_hidayatullah_sync';
+
+function readLocalSessions(): ExamSession[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_SESSIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalSession(session: ExamSession): void {
+  try {
+    const existing = readLocalSessions().filter((s) => s.id !== session.id);
+    localStorage.setItem(LOCAL_SESSIONS_KEY, JSON.stringify([session, ...existing]));
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(LOCAL_CHANNEL_NAME);
+      ch.postMessage({ type: 'sessions_updated' });
+      ch.close();
+    }
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function deleteLocalSession(sessionId: string): void {
+  try {
+    const next = readLocalSessions().filter((s) => s.id !== sessionId);
+    localStorage.setItem(LOCAL_SESSIONS_KEY, JSON.stringify(next));
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(LOCAL_CHANNEL_NAME);
+      ch.postMessage({ type: 'sessions_updated' });
+      ch.close();
+    }
+  } catch {
+    // Ignore
+  }
+}
 
 function MainApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<{
+    code: string;
+    message: string;
+    canTryNewTab: boolean;
+  } | null>(null);
   const [isAdminUser, setIsAdminUser] = useState(false);
 
   const [view, setView] = useState<AppView>('portal');
@@ -63,13 +112,42 @@ function MainApp() {
   const [questions, setQuestions] = useState<Question[]>(FALLBACK_QUESTIONS);
   const [studentSession, setStudentSession] = useState<ExamSession | null>(null);
   const [allSessions, setAllSessions] = useState<ExamSession[]>([]);
+  const [localSessions, setLocalSessions] = useState<ExamSession[]>(() => readLocalSessions());
   const [startingExam, setStartingExam] = useState(false);
   const [hasAutoSeeded, setHasAutoSeeded] = useState(false);
 
-  // 1. Auth State Listener
+  // Sync local fallback sessions across tabs in real time
   useEffect(() => {
+    const refresh = () => setLocalSessions(readLocalSessions());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === LOCAL_SESSIONS_KEY) refresh();
+    };
+    window.addEventListener('storage', onStorage);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(LOCAL_CHANNEL_NAME);
+      channel.onmessage = () => refresh();
+    }
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      channel?.close();
+    };
+  }, []);
+
+  // 1. Auth State Listener + Redirect Result Check
+  useEffect(() => {
+    getRedirectResult(auth).catch((error) => {
+      if (error) {
+        setAuthError(formatAuthError(error));
+      }
+    });
+
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
+      if (currentUser) {
+        setAuthError(null);
+      }
       if (currentUser && currentUser.emailVerified) {
         if (currentUser.email === BOOTSTRAPPED_TEACHER_EMAIL) {
           setIsAdminUser(true);
@@ -83,7 +161,6 @@ function MainApp() {
         }
       } else {
         setIsAdminUser(false);
-        setStudentSession(null);
         setAllSessions([]);
       }
       setAuthReady(true);
@@ -93,13 +170,28 @@ function MainApp() {
 
   const handleSignIn = useCallback(async (): Promise<User | null> => {
     setAuthLoading(true);
+    setAuthError(null);
     try {
       const result = await signInWithPopup(auth, googleProvider);
+      setAuthError(null);
       return result.user;
     } catch (error) {
       console.error('Google Sign-In error:', error);
+      setAuthError(formatAuthError(error));
       return null;
     } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const handleSignInRedirect = useCallback(async (): Promise<void> => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (error) {
+      console.error('Google Redirect Sign-In error:', error);
+      setAuthError(formatAuthError(error));
       setAuthLoading(false);
     }
   }, []);
@@ -262,44 +354,75 @@ function MainApp() {
     return () => unsub();
   }, [authReady, user, isAdminUser, teacherUnlocked]);
 
-  // Student Actions
+  // Student Actions (supports Firestore when signed in, or Local Mode fallback if Google login unavailable)
   const handleStartExam = async (
     studentName: string,
     studentClass: string,
-    absenNumber: string
+    absenNumber: string,
+    allowLocalFallback = false
   ) => {
     const activeUser = auth.currentUser;
-    if (!activeUser) return;
+    if (!activeUser && !allowLocalFallback) return;
 
     setStartingExam(true);
     try {
       const activeQuestions = questions.filter((q) => q.active !== false);
       const maxScore = activeQuestions.reduce((acc, q) => acc + Number(q.points || 0), 0) || 100;
-      const sessionId = `sess_${activeUser.uid}_${Date.now()}`;
-      const sessionPayload = {
-        studentUid: activeUser.uid,
-        studentEmail: (activeUser.email || '').slice(0, 200),
-        studentName: studentName.slice(0, BLUEPRINT_LIMITS.STUDENT_NAME_MAX),
-        studentClass: studentClass.slice(0, BLUEPRINT_LIMITS.STUDENT_CLASS_MAX),
-        absenNumber: absenNumber.slice(0, BLUEPRINT_LIMITS.ABSEN_MAX),
-        status: 'in_progress' as const,
-        answeredCount: 0,
-        totalQuestions: activeQuestions.length || 45,
-        currentQuestionIndex: 0,
-        violationCount: 0,
-        lastViolationReason: '',
-        answers: {},
-        score: 0,
-        maxScore: Math.min(100, Math.max(1, maxScore)),
-        passed: false,
-        passingScore: settings.passingScore,
-        teacherNote: '',
-        startedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
 
-      await setDoc(doc(db, 'examSessions', sessionId), sessionPayload);
-      setStudentSession({ ...sessionPayload, id: sessionId });
+      if (activeUser && activeUser.emailVerified) {
+        const sessionId = `sess_${activeUser.uid}_${Date.now()}`;
+        const sessionPayload = {
+          studentUid: activeUser.uid,
+          studentEmail: (activeUser.email || '').slice(0, 200),
+          studentName: studentName.slice(0, BLUEPRINT_LIMITS.STUDENT_NAME_MAX),
+          studentClass: studentClass.slice(0, BLUEPRINT_LIMITS.STUDENT_CLASS_MAX),
+          absenNumber: absenNumber.slice(0, BLUEPRINT_LIMITS.ABSEN_MAX),
+          status: 'in_progress' as const,
+          answeredCount: 0,
+          totalQuestions: activeQuestions.length || 45,
+          currentQuestionIndex: 0,
+          violationCount: 0,
+          lastViolationReason: '',
+          answers: {},
+          score: 0,
+          maxScore: Math.min(100, Math.max(1, maxScore)),
+          passed: false,
+          passingScore: settings.passingScore,
+          teacherNote: '',
+          startedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
+        await setDoc(doc(db, 'examSessions', sessionId), sessionPayload);
+        setStudentSession({ ...sessionPayload, id: sessionId });
+      } else {
+        const localId = `local_${Date.now()}`;
+        const localSession: ExamSession = {
+          id: localId,
+          studentUid: 'local_student',
+          studentEmail: 'mode-lokal@smkih-marisa.sch.id',
+          studentName: studentName.slice(0, BLUEPRINT_LIMITS.STUDENT_NAME_MAX),
+          studentClass: studentClass.slice(0, BLUEPRINT_LIMITS.STUDENT_CLASS_MAX),
+          absenNumber: absenNumber.slice(0, BLUEPRINT_LIMITS.ABSEN_MAX),
+          status: 'in_progress',
+          answeredCount: 0,
+          totalQuestions: activeQuestions.length || 45,
+          currentQuestionIndex: 0,
+          violationCount: 0,
+          lastViolationReason: '',
+          answers: {},
+          score: 0,
+          maxScore: Math.min(100, Math.max(1, maxScore)),
+          passed: false,
+          passingScore: settings.passingScore,
+          teacherNote: '',
+          startedAt: { toMillis: () => Date.now() },
+          updatedAt: { toMillis: () => Date.now() },
+        };
+        writeLocalSession(localSession);
+        setLocalSessions(readLocalSessions());
+        setStudentSession(localSession);
+      }
       setView('exam');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'examSessions');
@@ -319,6 +442,27 @@ function MainApp() {
       passed: boolean;
     }) => {
       if (!studentSession) return;
+      if (studentSession.id.startsWith('local_')) {
+        const updatedLocal: ExamSession = {
+          ...studentSession,
+          answers: payload.answers,
+          answeredCount: payload.answeredCount,
+          currentQuestionIndex: payload.currentQuestionIndex,
+          violationCount: payload.violationCount,
+          lastViolationReason: payload.lastViolationReason.slice(
+            0,
+            BLUEPRINT_LIMITS.VIOLATION_REASON_MAX
+          ),
+          score: Math.max(0, Math.min(100, payload.score)),
+          passed: payload.passed,
+          updatedAt: { toMillis: () => Date.now() },
+        };
+        writeLocalSession(updatedLocal);
+        setLocalSessions(readLocalSessions());
+        setStudentSession(updatedLocal);
+        return;
+      }
+
       const path = `examSessions/${studentSession.id}`;
       try {
         await updateDoc(doc(db, 'examSessions', studentSession.id), {
@@ -353,6 +497,29 @@ function MainApp() {
       passed: boolean;
     }) => {
       if (!studentSession) return;
+      if (studentSession.id.startsWith('local_')) {
+        const finishedLocal: ExamSession = {
+          ...studentSession,
+          status: payload.status,
+          answers: payload.answers,
+          answeredCount: payload.answeredCount,
+          currentQuestionIndex: payload.currentQuestionIndex,
+          violationCount: payload.violationCount,
+          lastViolationReason: payload.lastViolationReason.slice(
+            0,
+            BLUEPRINT_LIMITS.VIOLATION_REASON_MAX
+          ),
+          score: Math.max(0, Math.min(100, payload.score)),
+          passed: payload.passed,
+          updatedAt: { toMillis: () => Date.now() },
+        };
+        writeLocalSession(finishedLocal);
+        setLocalSessions(readLocalSessions());
+        setStudentSession(finishedLocal);
+        setView('result');
+        return;
+      }
+
       const path = `examSessions/${studentSession.id}`;
       try {
         await updateDoc(doc(db, 'examSessions', studentSession.id), {
@@ -500,6 +667,20 @@ function MainApp() {
     passed: boolean,
     teacherNote: string
   ) => {
+    if (sessionId.startsWith('local_')) {
+      const target = readLocalSessions().find((s) => s.id === sessionId);
+      if (target) {
+        writeLocalSession({
+          ...target,
+          score,
+          passed,
+          teacherNote: teacherNote.slice(0, BLUEPRINT_LIMITS.TEACHER_NOTE_MAX),
+          updatedAt: { toMillis: () => Date.now() },
+        });
+        setLocalSessions(readLocalSessions());
+      }
+      return;
+    }
     try {
       await updateDoc(doc(db, 'examSessions', sessionId), {
         score,
@@ -513,6 +694,12 @@ function MainApp() {
   };
 
   const handleDeleteSession = async (sessionId: string) => {
+    if (sessionId.startsWith('local_')) {
+      deleteLocalSession(sessionId);
+      setLocalSessions(readLocalSessions());
+      if (studentSession?.id === sessionId) setStudentSession(null);
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'examSessions', sessionId));
     } catch (err) {
@@ -527,6 +714,13 @@ function MainApp() {
       setShowPinModal(true);
     }
   };
+
+  const combinedTeacherSessions = React.useMemo(() => {
+    const map = new Map<string, ExamSession>();
+    for (const s of localSessions) map.set(s.id, s);
+    for (const s of allSessions) map.set(s.id, s);
+    return Array.from(map.values());
+  }, [allSessions, localSessions]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
@@ -553,8 +747,11 @@ function MainApp() {
             questions={questions}
             existingSession={studentSession}
             authLoading={authLoading}
+            authError={authError}
             startingExam={startingExam}
             onSignIn={handleSignIn}
+            onSignInRedirect={handleSignInRedirect}
+            onClearAuthError={() => setAuthError(null)}
             onStartExam={handleStartExam}
             onResumeExam={() => setView('exam')}
             onViewResult={() => setView('result')}
@@ -585,10 +782,12 @@ function MainApp() {
           <TeacherDashboard
             user={user}
             isAdminUser={isAdminUser}
-            sessions={allSessions}
+            authError={authError}
+            sessions={combinedTeacherSessions}
             questions={questions}
             settings={settings}
             onSignIn={handleSignIn}
+            onSignInRedirect={handleSignInRedirect}
             onSeedDefaultQuestions={() =>
               user ? seedDefaultQuestionsToFirestore(user.uid) : Promise.resolve()
             }

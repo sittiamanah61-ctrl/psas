@@ -19,15 +19,29 @@ import {
   SMK_BADGE_URL,
 } from '../types/exam';
 
+interface AuthErrorState {
+  code: string;
+  message: string;
+  canTryNewTab: boolean;
+}
+
 interface PortalHomeProps {
   user: User | null;
   settings: ExamSettings;
   questions: Question[];
   existingSession: ExamSession | null;
   authLoading: boolean;
+  authError: AuthErrorState | null;
   startingExam: boolean;
   onSignIn: () => Promise<User | null>;
-  onStartExam: (studentName: string, studentClass: string, absenNumber: string) => Promise<void>;
+  onSignInRedirect: () => Promise<void>;
+  onClearAuthError: () => void;
+  onStartExam: (
+    studentName: string,
+    studentClass: string,
+    absenNumber: string,
+    allowLocalFallback?: boolean
+  ) => Promise<void>;
   onResumeExam: () => void;
   onViewResult: () => void;
   onOpenTeacherPin: () => void;
@@ -41,8 +55,11 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
   questions,
   existingSession,
   authLoading,
+  authError,
   startingExam,
   onSignIn,
+  onSignInRedirect,
+  onClearAuthError,
   onStartExam,
   onResumeExam,
   onViewResult,
@@ -65,13 +82,10 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
   const essayCount = activeQuestions.filter((q) => q.section === 'C').length;
   const totalPoints = activeQuestions.reduce((acc, q) => acc + Number(q.points || 0), 0);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-
+  const validateStudentForm = () => {
     if (!settings.isExamActive) {
       setFormError('Sesi ujian saat ini sedang ditutup oleh guru pengawas.');
-      return;
+      return null;
     }
 
     const cleanName = studentName.trim();
@@ -80,30 +94,47 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
 
     if (cleanName.length < BLUEPRINT_LIMITS.STUDENT_NAME_MIN) {
       setFormError('Masukkan nama lengkap siswa minimal 2 karakter.');
-      return;
+      return null;
     }
     if (cleanClass.length < BLUEPRINT_LIMITS.STUDENT_CLASS_MIN) {
       setFormError('Pilih atau isi kelas siswa.');
-      return;
+      return null;
     }
     if (cleanAbsen.length < BLUEPRINT_LIMITS.ABSEN_MIN) {
       setFormError('Masukkan nomor absen atau NIS peserta.');
-      return;
+      return null;
     }
+
+    return {
+      cleanName: cleanName.slice(0, BLUEPRINT_LIMITS.STUDENT_NAME_MAX),
+      cleanClass: cleanClass.slice(0, BLUEPRINT_LIMITS.STUDENT_CLASS_MAX),
+      cleanAbsen: cleanAbsen.slice(0, BLUEPRINT_LIMITS.ABSEN_MAX),
+    };
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    const valid = validateStudentForm();
+    if (!valid) return;
 
     if (!user) {
       const loggedInUser = await onSignIn();
       if (!loggedInUser) {
-        setFormError('Verifikasi akun Google diperlukan untuk menyinkronkan data ujian secara real-time.');
+        // Fallback smoothly to local mode if user cancels or popup is blocked? Keep explicit choice visible!
         return;
       }
     }
 
-    await onStartExam(
-      cleanName.slice(0, BLUEPRINT_LIMITS.STUDENT_NAME_MAX),
-      cleanClass.slice(0, BLUEPRINT_LIMITS.STUDENT_CLASS_MAX),
-      cleanAbsen.slice(0, BLUEPRINT_LIMITS.ABSEN_MAX)
-    );
+    await onStartExam(valid.cleanName, valid.cleanClass, valid.cleanAbsen, false);
+  };
+
+  const handleStartLocalMode = async () => {
+    setFormError('');
+    const valid = validateStudentForm();
+    if (!valid) return;
+    onClearAuthError();
+    await onStartExam(valid.cleanName, valid.cleanClass, valid.cleanAbsen, true);
   };
 
   return (
@@ -283,36 +314,66 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
               </div>
 
               {/* Google Account Sync Status */}
-              <div className="bg-[#F8FAFC] border border-slate-200 rounded-lg p-3.5 flex items-center justify-between gap-3">
-                {user ? (
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 truncate">
-                        Akun Terverifikasi
-                      </p>
-                      <p className="text-xs text-slate-500 truncate">{user.email}</p>
+              <div className="bg-[#F8FAFC] border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  {user ? (
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <UserCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900 truncate">
+                          Akun Google Terverifikasi
+                        </p>
+                        <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-900">
+                          Sinkronisasi Akun Google
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Opsional · Disarankan untuk sinkronisasi Firebase lintas perangkat
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={authLoading}
+                        onClick={() => void onSignIn()}
+                        className="px-3 py-1.5 text-xs font-semibold text-[#0F5C58] border border-[#0F5C58] rounded-md hover:bg-[#0F5C58]/5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {authLoading ? 'Memproses...' : 'Hubungkan Google'}
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {authError && !user && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-md p-3 text-xs text-amber-900 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span>{authError.message}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {authError.canTryNewTab && (
+                        <a
+                          href={typeof window !== 'undefined' ? window.location.href : '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1 bg-white border border-amber-300 text-amber-900 font-semibold rounded hover:bg-amber-100 transition-colors"
+                        >
+                          Buka di Tab Baru
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void onSignInRedirect()}
+                        className="px-2.5 py-1 bg-white border border-amber-300 text-amber-900 font-semibold rounded hover:bg-amber-100 transition-colors cursor-pointer"
+                      >
+                        Coba Login Redirect
+                      </button>
                     </div>
                   </div>
-                ) : (
-                  <>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900">
-                        Sinkronisasi Akun Google
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Wajib untuk menyimpan progres ke Firebase
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={authLoading}
-                      onClick={() => onSignIn()}
-                      className="px-3 py-1.5 text-xs font-semibold text-[#0F5C58] border border-[#0F5C58] rounded-md hover:bg-[#0F5C58]/5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {authLoading ? 'Memproses...' : 'Hubungkan Google'}
-                    </button>
-                  </>
                 )}
               </div>
 
@@ -386,18 +447,33 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={startingExam || !settings.isExamActive}
-                className="w-full py-3 px-5 bg-[#0F5C58] hover:bg-[#0B4643] disabled:bg-slate-300 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {!settings.isExamActive
-                  ? 'Ujian Sedang Ditutup Guru'
-                  : startingExam
-                    ? 'Menyiapkan Ruang Ujian...'
-                    : 'Mulai Ujian Layar Penuh'}
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="space-y-2.5">
+                <button
+                  type="submit"
+                  disabled={startingExam || !settings.isExamActive}
+                  className="w-full py-3 px-5 bg-[#0F5C58] hover:bg-[#0B4643] disabled:bg-slate-300 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {!settings.isExamActive
+                    ? 'Ujian Sedang Ditutup Guru'
+                    : startingExam
+                      ? 'Menyiapkan Ruang Ujian...'
+                      : user
+                        ? 'Mulai Ujian Layar Penuh'
+                        : 'Masuk Google & Mulai Ujian'}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                {!user && settings.isExamActive && (
+                  <button
+                    type="button"
+                    disabled={startingExam}
+                    onClick={() => void handleStartLocalMode()}
+                    className="w-full py-2.5 px-4 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  >
+                    Mulai Ujian Tanpa Login Google (Mode Lokal)
+                  </button>
+                )}
+              </div>
             </form>
           )}
         </div>

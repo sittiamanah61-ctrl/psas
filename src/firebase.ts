@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  signInWithRedirect,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -7,6 +12,61 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export { getRedirectResult, signInWithRedirect };
+
+export function formatAuthError(error: unknown): {
+  code: string;
+  message: string;
+  canTryNewTab: boolean;
+} {
+  const errObj = error as { code?: string; message?: string };
+  const code = errObj?.code || 'auth/unknown';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  switch (code) {
+    case 'auth/popup-blocked':
+      return {
+        code,
+        message:
+          'Jendela login Google diblokir oleh browser atau iframe. Izinkan pop-up pada browser atau buka aplikasi di tab baru.',
+        canTryNewTab: true,
+      };
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return {
+        code,
+        message: 'Jendela login Google ditutup sebelum proses masuk selesai. Silakan coba lagi.',
+        canTryNewTab: true,
+      };
+    case 'auth/unauthorized-domain':
+      return {
+        code,
+        message: `Domain "${host}" belum terdaftar di Authorized Domains Firebase Authentication. Tambahkan domain ini di Firebase Console > Authentication > Settings > Authorized domains.`,
+        canTryNewTab: false,
+      };
+    case 'auth/operation-not-allowed':
+      return {
+        code,
+        message:
+          'Provider Google Sign-In belum diaktifkan di Firebase Console > Authentication > Sign-in method.',
+        canTryNewTab: false,
+      };
+    case 'auth/network-request-failed':
+      return {
+        code,
+        message: 'Koneksi jaringan bermasalah saat menghubungi server autentikasi Google.',
+        canTryNewTab: false,
+      };
+    default:
+      return {
+        code,
+        message: `Login Google gagal (${code}): ${errObj?.message || 'Periksa izin pop-up, cookie pihak ketiga, atau buka di tab baru.'}`,
+        canTryNewTab: true,
+      };
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
