@@ -1,0 +1,6 @@
+{
+  "name": "PSAS SMK Integral Hidayatullah Marisa",
+  "description": "Portal Ujian PSAS Berbasis Web dengan Pengawasan Integritas Real-Time, Penilaian Otomatis, Laporan PDF, dan Dashboard Monitoring Guru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,291 @@
+{
+  "entities": {
+    "Question": {
+      "title": "Question",
+      "description": "Bank soal ujian PSAS DKV Kelas X (Pilihan Ganda, Isian Singkat, dan Essay).",
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "description": "Nomor urut soal."
+        },
+        "section": {
+          "type": "string",
+          "enum": ["A", "B", "C"],
+          "description": "Bagian soal: A (Pilihan Ganda), B (Isian Singkat), C (Essay)."
+        },
+        "bab": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Nama gedung dan bab materi."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["Mudah", "Sedang", "Sulit"],
+          "description": "Tingkat kesulitan soal."
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Topik atau indikator materi soal."
+        },
+        "questionText": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Teks pertanyaan ujian."
+        },
+        "options": {
+          "type": "array",
+          "description": "Pilihan jawaban A-E untuk soal pilihan ganda."
+        },
+        "correctAnswer": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Kunci jawaban utama atau acuan rubrik."
+        },
+        "acceptedKeywords": {
+          "type": "array",
+          "description": "Daftar kata kunci untuk penilaian otomatis isian singkat dan essay."
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Pembahasan lengkap jawaban untuk ditampilkan setelah ujian selesai."
+        },
+        "points": {
+          "type": "number",
+          "description": "Bobot nilai maksimal soal."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Status keaktifan soal dalam paket ujian."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pembuat atau pengelola soal."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen di server."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir di server."
+        }
+      },
+      "required": [
+        "number",
+        "section",
+        "bab",
+        "difficulty",
+        "topic",
+        "questionText",
+        "options",
+        "correctAnswer",
+        "acceptedKeywords",
+        "explanation",
+        "points",
+        "active",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamSettings": {
+      "title": "ExamSettings",
+      "description": "Konfigurasi global pelaksanaan ujian PSAS SMK Integral Hidayatullah Marisa.",
+      "type": "object",
+      "properties": {
+        "examTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "gradeLevel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "passingScore": {
+          "type": "number"
+        },
+        "maxViolations": {
+          "type": "integer"
+        },
+        "shuffleQuestions": {
+          "type": "boolean"
+        },
+        "isExamActive": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "examTitle",
+        "subject",
+        "gradeLevel",
+        "durationMinutes",
+        "passingScore",
+        "maxViolations",
+        "shuffleQuestions",
+        "isExamActive",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ExamSession": {
+      "title": "ExamSession",
+      "description": "Sesi pengerjaan ujian siswa secara real-time, termasuk log pelanggaran dan nilai akhir.",
+      "type": "object",
+      "properties": {
+        "studentUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "studentClass": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "absenNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_progress", "submitted", "terminated_violation"]
+        },
+        "answeredCount": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "currentQuestionIndex": {
+          "type": "integer"
+        },
+        "violationCount": {
+          "type": "integer"
+        },
+        "lastViolationReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "answers": {
+          "type": "object"
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "passingScore": {
+          "type": "number"
+        },
+        "teacherNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "studentUid",
+        "studentEmail",
+        "studentName",
+        "studentClass",
+        "absenNumber",
+        "status",
+        "answeredCount",
+        "totalQuestions",
+        "currentQuestionIndex",
+        "violationCount",
+        "lastViolationReason",
+        "answers",
+        "score",
+        "maxScore",
+        "passed",
+        "passingScore",
+        "teacherNote",
+        "startedAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Daftar UID guru/admin yang memiliki izin kelola ujian dan pantau progres siswa.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "displayName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Koleksi bank soal ujian PSAS DKV Kelas X."
+    },
+    "/examSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/ExamSettings" },
+      "description": "Konfigurasi global ujian PSAS."
+    },
+    "/examSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ExamSession" },
+      "description": "Data sesi ujian real-time dan hasil penilaian per siswa."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Daftar guru/pengelola terverifikasi."
+    }
+  }
+}

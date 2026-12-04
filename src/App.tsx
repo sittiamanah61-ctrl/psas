@@ -1,0 +1,634 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  OperationType,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+} from './firebase';
+import {
+  AppView,
+  BLUEPRINT_LIMITS,
+  BOOTSTRAPPED_TEACHER_EMAIL,
+  ExamSession,
+  ExamSettings,
+  Question,
+} from './types/exam';
+import { DEFAULT_EXAM_SETTINGS, INITIAL_DKV_QUESTIONS } from './data/dkvQuestions';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Header } from './components/Header';
+import { PortalHome } from './components/PortalHome';
+import { ExamRoom } from './components/ExamRoom';
+import { ExamResultView } from './components/ExamResultView';
+import { TeacherPinModal } from './components/TeacherPinModal';
+import { TeacherDashboard } from './components/TeacherDashboard';
+
+const FALLBACK_QUESTIONS: Question[] = INITIAL_DKV_QUESTIONS.map((q) => ({ ...q }));
+
+function MainApp() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+
+  const [view, setView] = useState<AppView>('portal');
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [teacherUnlocked, setTeacherUnlocked] = useState(false);
+
+  const [settings, setSettings] = useState<ExamSettings>({ ...DEFAULT_EXAM_SETTINGS });
+  const [questions, setQuestions] = useState<Question[]>(FALLBACK_QUESTIONS);
+  const [studentSession, setStudentSession] = useState<ExamSession | null>(null);
+  const [allSessions, setAllSessions] = useState<ExamSession[]>([]);
+  const [startingExam, setStartingExam] = useState(false);
+  const [hasAutoSeeded, setHasAutoSeeded] = useState(false);
+
+  // 1. Auth State Listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (currentUser) => {
+      setUser(currentUser);
+      if (currentUser && currentUser.emailVerified) {
+        if (currentUser.email === BOOTSTRAPPED_TEACHER_EMAIL) {
+          setIsAdminUser(true);
+        } else {
+          try {
+            const adminDoc = await getDoc(doc(db, 'admins', currentUser.uid));
+            setIsAdminUser(adminDoc.exists());
+          } catch {
+            setIsAdminUser(false);
+          }
+        }
+      } else {
+        setIsAdminUser(false);
+        setStudentSession(null);
+        setAllSessions([]);
+      }
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  const handleSignIn = useCallback(async (): Promise<User | null> => {
+    setAuthLoading(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      return result.user;
+    } catch (error) {
+      console.error('Google Sign-In error:', error);
+      return null;
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOut(auth);
+    setTeacherUnlocked(false);
+    setView('portal');
+  }, []);
+
+  // 2. Seed helper for default 45 DKV questions & global settings
+  const seedDefaultQuestionsToFirestore = useCallback(
+    async (uid: string) => {
+      try {
+        const batch = writeBatch(db);
+        for (const item of INITIAL_DKV_QUESTIONS) {
+          const qRef = doc(db, 'questions', item.id);
+          batch.set(qRef, {
+            number: item.number,
+            section: item.section,
+            bab: item.bab.slice(0, BLUEPRINT_LIMITS.QUESTION_BAB_MAX),
+            difficulty: item.difficulty,
+            topic: item.topic.slice(0, BLUEPRINT_LIMITS.QUESTION_TOPIC_MAX),
+            questionText: item.questionText.slice(0, BLUEPRINT_LIMITS.QUESTION_TEXT_MAX),
+            options: item.options.slice(0, 5),
+            correctAnswer: item.correctAnswer.slice(0, BLUEPRINT_LIMITS.CORRECT_ANSWER_MAX),
+            acceptedKeywords: item.acceptedKeywords.slice(0, 20),
+            explanation: item.explanation.slice(0, BLUEPRINT_LIMITS.EXPLANATION_MAX),
+            points: item.points,
+            active: item.active,
+            createdBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        const settingsRef = doc(db, 'examSettings', 'global');
+        batch.set(settingsRef, {
+          ...DEFAULT_EXAM_SETTINGS,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'questions');
+      }
+    },
+    []
+  );
+
+  // 3. Subscribe to examSettings/global when authenticated
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) return;
+
+    const settingsPath = 'examSettings/global';
+    const unsub = onSnapshot(
+      doc(db, 'examSettings', 'global'),
+      (snap) => {
+        if (snap.exists()) {
+          setSettings(snap.data() as ExamSettings);
+        } else if (isAdminUser) {
+          void setDoc(doc(db, 'examSettings', 'global'), {
+            ...DEFAULT_EXAM_SETTINGS,
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          }).catch((err) => handleFirestoreError(err, OperationType.WRITE, settingsPath));
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, settingsPath)
+    );
+    return () => unsub();
+  }, [authReady, user, isAdminUser]);
+
+  // 4. Subscribe to questions collection (admin sees all, student queries active == true)
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) {
+      setQuestions(FALLBACK_QUESTIONS);
+      return;
+    }
+
+    const qRef = isAdminUser
+      ? collection(db, 'questions')
+      : query(collection(db, 'questions'), where('active', '==', true));
+
+    const unsub = onSnapshot(
+      qRef,
+      (snapshot) => {
+        if (snapshot.empty) {
+          if (isAdminUser && !hasAutoSeeded) {
+            setHasAutoSeeded(true);
+            void seedDefaultQuestionsToFirestore(user.uid);
+          } else {
+            setQuestions(FALLBACK_QUESTIONS);
+          }
+          return;
+        }
+        const loaded: Question[] = snapshot.docs.map((d) => ({
+          ...(d.data() as Omit<Question, 'id'>),
+          id: d.id,
+        }));
+        loaded.sort((a, b) => a.number - b.number);
+        setQuestions(loaded);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'questions')
+    );
+
+    return () => unsub();
+  }, [authReady, user, isAdminUser, hasAutoSeeded, seedDefaultQuestionsToFirestore]);
+
+  // 5. Subscribe to student's own exam session
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) return;
+
+    const qSessions = query(
+      collection(db, 'examSessions'),
+      where('studentUid', '==', user.uid)
+    );
+
+    const unsub = onSnapshot(
+      qSessions,
+      (snapshot) => {
+        if (snapshot.empty) {
+          setStudentSession(null);
+          return;
+        }
+        const sessionsList = snapshot.docs.map((d) => ({
+          ...(d.data() as Omit<ExamSession, 'id'>),
+          id: d.id,
+        }));
+        sessionsList.sort((a, b) => {
+          const aMs = (a.updatedAt as { toMillis?: () => number })?.toMillis?.() || 0;
+          const bMs = (b.updatedAt as { toMillis?: () => number })?.toMillis?.() || 0;
+          return bMs - aMs;
+        });
+        setStudentSession(sessionsList[0]);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'examSessions')
+    );
+
+    return () => unsub();
+  }, [authReady, user]);
+
+  // 6. Subscribe to all student sessions when Teacher Dashboard is open & admin verified
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !isAdminUser || !teacherUnlocked) {
+      return;
+    }
+
+    const unsub = onSnapshot(
+      collection(db, 'examSessions'),
+      (snapshot) => {
+        const list: ExamSession[] = snapshot.docs.map((d) => ({
+          ...(d.data() as Omit<ExamSession, 'id'>),
+          id: d.id,
+        }));
+        setAllSessions(list);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'examSessions')
+    );
+
+    return () => unsub();
+  }, [authReady, user, isAdminUser, teacherUnlocked]);
+
+  // Student Actions
+  const handleStartExam = async (
+    studentName: string,
+    studentClass: string,
+    absenNumber: string
+  ) => {
+    const activeUser = auth.currentUser;
+    if (!activeUser) return;
+
+    setStartingExam(true);
+    try {
+      const activeQuestions = questions.filter((q) => q.active !== false);
+      const maxScore = activeQuestions.reduce((acc, q) => acc + Number(q.points || 0), 0) || 100;
+      const sessionId = `sess_${activeUser.uid}_${Date.now()}`;
+      const sessionPayload = {
+        studentUid: activeUser.uid,
+        studentEmail: (activeUser.email || '').slice(0, 200),
+        studentName: studentName.slice(0, BLUEPRINT_LIMITS.STUDENT_NAME_MAX),
+        studentClass: studentClass.slice(0, BLUEPRINT_LIMITS.STUDENT_CLASS_MAX),
+        absenNumber: absenNumber.slice(0, BLUEPRINT_LIMITS.ABSEN_MAX),
+        status: 'in_progress' as const,
+        answeredCount: 0,
+        totalQuestions: activeQuestions.length || 45,
+        currentQuestionIndex: 0,
+        violationCount: 0,
+        lastViolationReason: '',
+        answers: {},
+        score: 0,
+        maxScore: Math.min(100, Math.max(1, maxScore)),
+        passed: false,
+        passingScore: settings.passingScore,
+        teacherNote: '',
+        startedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      await setDoc(doc(db, 'examSessions', sessionId), sessionPayload);
+      setStudentSession({ ...sessionPayload, id: sessionId });
+      setView('exam');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'examSessions');
+    } finally {
+      setStartingExam(false);
+    }
+  };
+
+  const handleSyncExamProgress = useCallback(
+    async (payload: {
+      answers: Record<string, string>;
+      answeredCount: number;
+      currentQuestionIndex: number;
+      violationCount: number;
+      lastViolationReason: string;
+      score: number;
+      passed: boolean;
+    }) => {
+      if (!studentSession) return;
+      const path = `examSessions/${studentSession.id}`;
+      try {
+        await updateDoc(doc(db, 'examSessions', studentSession.id), {
+          answers: payload.answers,
+          answeredCount: payload.answeredCount,
+          currentQuestionIndex: payload.currentQuestionIndex,
+          violationCount: payload.violationCount,
+          lastViolationReason: payload.lastViolationReason.slice(
+            0,
+            BLUEPRINT_LIMITS.VIOLATION_REASON_MAX
+          ),
+          score: Math.max(0, Math.min(100, payload.score)),
+          passed: payload.passed,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [studentSession]
+  );
+
+  const handleFinishExam = useCallback(
+    async (payload: {
+      status: 'submitted' | 'terminated_violation';
+      answers: Record<string, string>;
+      answeredCount: number;
+      currentQuestionIndex: number;
+      violationCount: number;
+      lastViolationReason: string;
+      score: number;
+      passed: boolean;
+    }) => {
+      if (!studentSession) return;
+      const path = `examSessions/${studentSession.id}`;
+      try {
+        await updateDoc(doc(db, 'examSessions', studentSession.id), {
+          status: payload.status,
+          answers: payload.answers,
+          answeredCount: payload.answeredCount,
+          currentQuestionIndex: payload.currentQuestionIndex,
+          violationCount: payload.violationCount,
+          lastViolationReason: payload.lastViolationReason.slice(
+            0,
+            BLUEPRINT_LIMITS.VIOLATION_REASON_MAX
+          ),
+          score: Math.max(0, Math.min(100, payload.score)),
+          passed: payload.passed,
+          updatedAt: serverTimestamp(),
+        });
+        setStudentSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: payload.status,
+                answers: payload.answers,
+                answeredCount: payload.answeredCount,
+                currentQuestionIndex: payload.currentQuestionIndex,
+                violationCount: payload.violationCount,
+                lastViolationReason: payload.lastViolationReason,
+                score: payload.score,
+                passed: payload.passed,
+              }
+            : null
+        );
+        setView('result');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [studentSession]
+  );
+
+  // Teacher Actions
+  const handleSaveQuestion = async (
+    q: Omit<Question, 'createdAt' | 'updatedAt'>,
+    isNew: boolean
+  ) => {
+    const uid = auth.currentUser?.uid || q.createdBy;
+    const path = `questions/${q.id}`;
+    try {
+      if (isNew) {
+        await setDoc(doc(db, 'questions', q.id), {
+          number: q.number,
+          section: q.section,
+          bab: q.bab.slice(0, BLUEPRINT_LIMITS.QUESTION_BAB_MAX),
+          difficulty: q.difficulty,
+          topic: q.topic.slice(0, BLUEPRINT_LIMITS.QUESTION_TOPIC_MAX),
+          questionText: q.questionText.slice(0, BLUEPRINT_LIMITS.QUESTION_TEXT_MAX),
+          options: (q.options || []).slice(0, 5),
+          correctAnswer: q.correctAnswer.slice(0, BLUEPRINT_LIMITS.CORRECT_ANSWER_MAX),
+          acceptedKeywords: (q.acceptedKeywords || []).slice(0, 20),
+          explanation: q.explanation.slice(0, BLUEPRINT_LIMITS.EXPLANATION_MAX),
+          points: q.points,
+          active: q.active,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(doc(db, 'questions', q.id), {
+          number: q.number,
+          section: q.section,
+          bab: q.bab.slice(0, BLUEPRINT_LIMITS.QUESTION_BAB_MAX),
+          difficulty: q.difficulty,
+          topic: q.topic.slice(0, BLUEPRINT_LIMITS.QUESTION_TOPIC_MAX),
+          questionText: q.questionText.slice(0, BLUEPRINT_LIMITS.QUESTION_TEXT_MAX),
+          options: (q.options || []).slice(0, 5),
+          correctAnswer: q.correctAnswer.slice(0, BLUEPRINT_LIMITS.CORRECT_ANSWER_MAX),
+          acceptedKeywords: (q.acceptedKeywords || []).slice(0, 20),
+          explanation: q.explanation.slice(0, BLUEPRINT_LIMITS.EXPLANATION_MAX),
+          points: q.points,
+          active: q.active,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+    }
+  };
+
+  const handleDeleteQuestion = async (questionId: string) => {
+    try {
+      await deleteDoc(doc(db, 'questions', questionId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `questions/${questionId}`);
+    }
+  };
+
+  const handleBulkImportQuestions = async (
+    list: Omit<Question, 'createdAt' | 'updatedAt'>[]
+  ) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    try {
+      const batch = writeBatch(db);
+      for (const q of list) {
+        batch.set(doc(db, 'questions', q.id), {
+          number: q.number,
+          section: q.section,
+          bab: q.bab.slice(0, BLUEPRINT_LIMITS.QUESTION_BAB_MAX),
+          difficulty: q.difficulty,
+          topic: q.topic.slice(0, BLUEPRINT_LIMITS.QUESTION_TOPIC_MAX),
+          questionText: q.questionText.slice(0, BLUEPRINT_LIMITS.QUESTION_TEXT_MAX),
+          options: (q.options || []).slice(0, 5),
+          correctAnswer: q.correctAnswer.slice(0, BLUEPRINT_LIMITS.CORRECT_ANSWER_MAX),
+          acceptedKeywords: (q.acceptedKeywords || []).slice(0, 20),
+          explanation: q.explanation.slice(0, BLUEPRINT_LIMITS.EXPLANATION_MAX),
+          points: q.points,
+          active: q.active,
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'questions');
+    }
+  };
+
+  const handleSaveSettings = async (nextSettings: Omit<ExamSettings, 'updatedAt'>) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    try {
+      await setDoc(doc(db, 'examSettings', 'global'), {
+        ...nextSettings,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'examSettings/global');
+    }
+  };
+
+  const handleUpdateSessionGrade = async (
+    sessionId: string,
+    score: number,
+    passed: boolean,
+    teacherNote: string
+  ) => {
+    try {
+      await updateDoc(doc(db, 'examSessions', sessionId), {
+        score,
+        passed,
+        teacherNote: teacherNote.slice(0, BLUEPRINT_LIMITS.TEACHER_NOTE_MAX),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `examSessions/${sessionId}`);
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    try {
+      await deleteDoc(doc(db, 'examSessions', sessionId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `examSessions/${sessionId}`);
+    }
+  };
+
+  const handleOpenTeacherPin = () => {
+    if (teacherUnlocked) {
+      setView('teacher');
+    } else {
+      setShowPinModal(true);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
+      {view !== 'exam' && (
+        <Header
+          currentView={view}
+          user={user}
+          hasCompletedSession={Boolean(studentSession && studentSession.status !== 'in_progress')}
+          onNavigate={setView}
+          onScrollToRules={() => {
+            document.getElementById('tata-tertib')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          onOpenTeacherPin={handleOpenTeacherPin}
+          onSignIn={() => void handleSignIn()}
+          onSignOut={() => void handleSignOut()}
+        />
+      )}
+
+      <div className="flex-1">
+        {view === 'portal' && (
+          <PortalHome
+            user={user}
+            settings={settings}
+            questions={questions}
+            existingSession={studentSession}
+            authLoading={authLoading}
+            startingExam={startingExam}
+            onSignIn={handleSignIn}
+            onStartExam={handleStartExam}
+            onResumeExam={() => setView('exam')}
+            onViewResult={() => setView('result')}
+            onOpenTeacherPin={handleOpenTeacherPin}
+          />
+        )}
+
+        {view === 'exam' && studentSession && (
+          <ExamRoom
+            session={studentSession}
+            settings={settings}
+            questions={questions}
+            onSyncProgress={handleSyncExamProgress}
+            onFinishExam={handleFinishExam}
+          />
+        )}
+
+        {view === 'result' && studentSession && (
+          <ExamResultView
+            session={studentSession}
+            settings={settings}
+            questions={questions}
+            onBackToPortal={() => setView('portal')}
+          />
+        )}
+
+        {view === 'teacher' && teacherUnlocked && (
+          <TeacherDashboard
+            user={user}
+            isAdminUser={isAdminUser}
+            sessions={allSessions}
+            questions={questions}
+            settings={settings}
+            onSignIn={handleSignIn}
+            onSeedDefaultQuestions={() =>
+              user ? seedDefaultQuestionsToFirestore(user.uid) : Promise.resolve()
+            }
+            onSaveQuestion={handleSaveQuestion}
+            onDeleteQuestion={handleDeleteQuestion}
+            onBulkImportQuestions={handleBulkImportQuestions}
+            onSaveSettings={handleSaveSettings}
+            onUpdateSessionGrade={handleUpdateSessionGrade}
+            onDeleteSession={handleDeleteSession}
+            onExitTeacher={() => setView('portal')}
+          />
+        )}
+      </div>
+
+      {view !== 'exam' && (
+        <footer className="no-print border-t border-slate-200 bg-white py-6 mt-12">
+          <div className="max-w-[1280px] mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+            <span>SMK Integral Hidayatullah Marisa · Sistem Ujian PSAS Berbasis Web</span>
+            <span>Sinkronisasi Real-Time Firebase · Kurikulum Desain Komunikasi Visual</span>
+          </div>
+        </footer>
+      )}
+
+      <TeacherPinModal
+        isOpen={showPinModal}
+        onClose={() => setShowPinModal(false)}
+        onSuccess={() => {
+          setTeacherUnlocked(true);
+          setShowPinModal(false);
+          setView('teacher');
+        }}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <MainApp />
+    </ErrorBoundary>
+  );
+}
