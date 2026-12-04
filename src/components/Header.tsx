@@ -25,18 +25,18 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   return (
     <header className="no-print sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
-      <div className="max-w-[1280px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-[1280px] mx-auto px-6 h-20 flex items-center justify-between gap-8">
         {/* Zone 1: Top-left school logo & single-line institutional wordmark */}
         <button
           type="button"
           onClick={() => onNavigate('portal')}
-          className="flex items-center gap-3 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5C58] rounded-md"
+          className="flex items-center gap-3.5 text-left whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5C58] rounded-md"
         >
           <img
             src={SCHOOL_LOGO_URL}
             alt="Logo SMK Integral Hidayatullah Marisa"
             referrerPolicy="no-referrer"
-            className="w-10 h-10 object-contain shrink-0"
+            className="w-14 h-14 object-contain shrink-0"
           />
           <span className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             SMK Integral Hidayatullah Marisa

@@ -125,7 +125,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
               src={SCHOOL_LOGO_URL}
               alt="Logo SMK Integral Hidayatullah Marisa"
               referrerPolicy="no-referrer"
-              className="w-16 h-16 object-contain shrink-0"
+              className="w-20 h-20 object-contain shrink-0"
             />
             <div>
               <p className="text-xs font-semibold text-[#0F5C58] tracking-wide">
@@ -144,7 +144,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
             src={SMK_BADGE_URL}
             alt="SMK Bisa Hebat"
             referrerPolicy="no-referrer"
-            className="h-12 object-contain shrink-0"
+            className="h-14 sm:h-16 object-contain shrink-0"
           />
         </div>
 
@@ -224,7 +224,11 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
         </div>
 
         {/* Section Breakdown */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div
+          className={`grid grid-cols-1 ${
+            summary.sectionB.totalCount > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+          } gap-4`}
+        >
           <div className="border border-slate-200 rounded-lg p-4">
             <p className="text-xs text-slate-500">Bagian A · Pilihan Ganda</p>
             <p className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
@@ -234,17 +238,23 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
               {summary.sectionA.correctCount} dari {summary.sectionA.totalCount} soal benar
             </p>
           </div>
+          {summary.sectionB.totalCount > 0 && (
+            <div className="border border-slate-200 rounded-lg p-4">
+              <p className="text-xs text-slate-500">Bagian B · Isian Singkat</p>
+              <p className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
+                {summary.sectionB.earned} / {summary.sectionB.max} Poin
+              </p>
+              <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                {summary.sectionB.correctCount} dari {summary.sectionB.totalCount} soal tepat
+              </p>
+            </div>
+          )}
           <div className="border border-slate-200 rounded-lg p-4">
-            <p className="text-xs text-slate-500">Bagian B · Isian Singkat</p>
-            <p className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
-              {summary.sectionB.earned} / {summary.sectionB.max} Poin
+            <p className="text-xs text-slate-500">
+              {summary.sectionB.totalCount > 0
+                ? 'Bagian C · Essay / Uraian'
+                : 'Bagian B · Essay / Uraian'}
             </p>
-            <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
-              {summary.sectionB.correctCount} dari {summary.sectionB.totalCount} soal tepat
-            </p>
-          </div>
-          <div className="border border-slate-200 rounded-lg p-4">
-            <p className="text-xs text-slate-500">Bagian C · Essay / Uraian</p>
             <p className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
               {summary.sectionC.earned} / {summary.sectionC.max} Poin
             </p>
@@ -319,7 +329,15 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                       Soal #{q.number}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>Bagian {q.section}</span>
+                    <span>
+                      {q.section === 'A'
+                        ? 'Bagian A · Pilihan Ganda'
+                        : q.section === 'B'
+                          ? 'Bagian B · Isian Singkat'
+                          : summary.sectionB.totalCount > 0
+                            ? 'Bagian C · Essay'
+                            : 'Bagian B · Essay'}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span>{q.bab}</span>
                     <span aria-hidden="true">·</span>

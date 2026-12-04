@@ -156,7 +156,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
                 src={SMK_BADGE_URL}
                 alt="SMK Bisa Hebat"
                 referrerPolicy="no-referrer"
-                className="h-9 object-contain shrink-0"
+                className="h-14 sm:h-16 object-contain shrink-0"
               />
             </div>
 
@@ -214,8 +214,9 @@ export const PortalHome: React.FC<PortalHomeProps> = ({
 
           <div className="pt-6 mt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
             <span>
-              Komposisi: Bagian A ({pgCount} PG) · Bagian B ({isianCount} Isian) · Bagian C (
-              {essayCount} Essay) · Total {totalPoints} Poin
+              {isianCount > 0
+                ? `Komposisi: Bagian A (${pgCount} PG) · Bagian B (${isianCount} Isian) · Bagian C (${essayCount} Essay) · Total ${totalPoints} Poin`
+                : `Komposisi: ${pgCount} Pilihan Ganda · ${essayCount} Essay · Total ${totalPoints} Poin`}
             </span>
             <button
               type="button"

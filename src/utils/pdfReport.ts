@@ -129,11 +129,12 @@ export async function generateStudentResultPDF(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(
-    `Ringkasan Skor: Bagian A (PG): ${summary.sectionA.earned}/${summary.sectionA.max} · Bagian B (Isian): ${summary.sectionB.earned}/${summary.sectionB.max} · Bagian C (Essay): ${summary.sectionC.earned}/${summary.sectionC.max} · Total Poin: ${summary.totalScore}/${summary.maxScore}`,
-    margin,
-    y
-  );
+  const summaryLine =
+    summary.sectionB.totalCount > 0
+      ? `Ringkasan Skor: Bagian A (PG): ${summary.sectionA.earned}/${summary.sectionA.max} · Bagian B (Isian): ${summary.sectionB.earned}/${summary.sectionB.max} · Bagian C (Essay): ${summary.sectionC.earned}/${summary.sectionC.max} · Total Poin: ${summary.totalScore}/${summary.maxScore}`
+      : `Ringkasan Skor: Pilihan Ganda: ${summary.sectionA.earned}/${summary.sectionA.max} · Essay: ${summary.sectionC.earned}/${summary.sectionC.max} · Total Poin: ${summary.totalScore}/${summary.maxScore}`;
+
+  doc.text(summaryLine, margin, y);
 
   if (session.teacherNote) {
     y += 6;
@@ -165,7 +166,15 @@ export async function generateStudentResultPDF(
 
   for (const item of summary.results) {
     const q = item.question;
-    const qTitle = `Soal #${q.number} (Bagian ${q.section} · ${q.difficulty} · ${item.earnedPoints}/${item.maxPoints} poin)`;
+    const sectionText =
+      q.section === 'A'
+        ? 'Pilihan Ganda'
+        : q.section === 'B'
+          ? 'Isian Singkat'
+          : summary.sectionB.totalCount > 0
+            ? 'Bagian C · Essay'
+            : 'Bagian B · Essay';
+    const qTitle = `Soal #${q.number} (${sectionText} · ${q.difficulty} · ${item.earnedPoints}/${item.maxPoints} poin)`;
     const qLines = doc.splitTextToSize(q.questionText, contentWidth - 4);
     const ansLines = doc.splitTextToSize(
       `Jawaban Siswa: ${item.studentAnswer || '(Kosong)'}`,

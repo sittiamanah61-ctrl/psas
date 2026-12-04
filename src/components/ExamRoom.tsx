@@ -366,23 +366,26 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     );
   }
 
+  const hasSectionB = orderedQuestions.some((q) => q.section === 'B');
   const sectionLabel =
     currentQuestion.section === 'A'
       ? 'Bagian A · Pilihan Ganda'
       : currentQuestion.section === 'B'
         ? 'Bagian B · Isian Singkat'
-        : 'Bagian C · Essay / Uraian';
+        : hasSectionB
+          ? 'Bagian C · Essay / Uraian'
+          : 'Bagian B · Essay / Uraian';
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col exam-protected">
       {/* Locked Full-Screen Exam Top Bar with Logo at Top-Left */}
-      <header className="bg-white border-b border-slate-200 px-6 h-16 flex items-center justify-between gap-4 sticky top-0 z-30">
+      <header className="bg-white border-b border-slate-200 px-6 h-18 flex items-center justify-between gap-4 sticky top-0 z-30">
         <div className="flex items-center gap-3 min-w-0">
           <img
             src={SCHOOL_LOGO_URL}
             alt="Logo SMK Integral Hidayatullah Marisa"
             referrerPolicy="no-referrer"
-            className="w-9 h-9 object-contain shrink-0"
+            className="w-12 h-12 object-contain shrink-0"
           />
           <div className="min-w-0">
             <p className="font-display text-sm sm:text-base font-bold text-slate-900 truncate">

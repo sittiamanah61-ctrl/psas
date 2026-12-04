@@ -167,6 +167,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       });
   }, [sessions, statusFilter, searchQuery]);
 
+  const hasSectionB = useMemo(() => questions.some((q) => q.section === 'B'), [questions]);
+
   const filteredQuestions = useMemo(() => {
     return questions
       .filter((q) => {
@@ -257,7 +259,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       correctAnswer: 'A',
       acceptedKeywords: ['A'],
       explanation: '',
-      points: 1,
+      points: 2,
       active: true,
       createdBy: user?.uid || 'teacher',
     });
@@ -652,20 +654,30 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               </div>
 
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                {(['all', 'A', 'B', 'C'] as const).map((sec) => (
-                  <button
-                    key={sec}
-                    type="button"
-                    onClick={() => setSectionFilter(sec)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-                      sectionFilter === sec
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {sec === 'all' ? 'Semua' : `Bagian ${sec}`}
-                  </button>
-                ))}
+                {(['all', 'A', ...(hasSectionB ? (['B'] as const) : []), 'C'] as const).map(
+                  (sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => setSectionFilter(sec)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                        sectionFilter === sec
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {sec === 'all'
+                        ? 'Semua'
+                        : sec === 'A'
+                          ? 'Bagian A (PG)'
+                          : sec === 'B'
+                            ? 'Bagian B (Isian)'
+                            : hasSectionB
+                              ? 'Bagian C (Essay)'
+                              : 'Bagian B (Essay)'}
+                    </button>
+                  )
+                )}
               </div>
             </div>
 
@@ -674,7 +686,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 type="button"
                 disabled={!isAdminUser}
                 onClick={async () => {
-                  setBusyMessage('Menyinkronkan 45 soal dokumen PDF ke Firestore...');
+                  setBusyMessage('Menyinkronkan 40 soal PSAS (35 PG + 5 Essay) ke Firestore...');
                   try {
                     await onSeedDefaultQuestions();
                   } finally {
@@ -684,7 +696,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                Sinkronkan 45 Soal Dokumen
+                Sinkronkan 40 Soal Dokumen
               </button>
 
               <button
@@ -721,7 +733,15 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       #{q.number}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-medium text-[#0F5C58]">Bagian {q.section}</span>
+                    <span className="font-medium text-[#0F5C58]">
+                      {q.section === 'A'
+                        ? 'Bagian A (PG)'
+                        : q.section === 'B'
+                          ? 'Bagian B (Isian)'
+                          : hasSectionB
+                            ? 'Bagian C (Essay)'
+                            : 'Bagian B (Essay)'}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span>{q.bab}</span>
                     <span aria-hidden="true">·</span>
@@ -1024,7 +1044,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
               <div className="space-y-3">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Ringkasan Jawaban Bagian B & C (Isian & Essay)
+                  {hasSectionB
+                    ? 'Ringkasan Jawaban Bagian B & C (Isian & Essay)'
+                    : 'Ringkasan Jawaban Bagian B (Essay / Uraian)'}
                 </h3>
                 {inspectSummary.results
                   .filter((r) => r.question.section !== 'A')
@@ -1035,7 +1057,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     >
                       <div className="flex justify-between font-semibold text-slate-900">
                         <span>
-                          Soal #{r.question.number} (Bagian {r.question.section})
+                          Soal #{r.question.number} (
+                          {r.question.section === 'B'
+                            ? 'Isian Singkat'
+                            : hasSectionB
+                              ? 'Bagian C · Essay'
+                              : 'Bagian B · Essay'}
+                          )
                         </span>
                         <span className="font-mono tabular-nums text-[#0F5C58]">
                           {r.earnedPoints}/{r.maxPoints} poin
@@ -1101,9 +1129,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     }
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                   >
-                    <option value="A">A (Pilihan Ganda)</option>
-                    <option value="B">B (Isian Singkat)</option>
-                    <option value="C">C (Essay)</option>
+                    <option value="A">Pilihan Ganda (2 Poin)</option>
+                    {(hasSectionB || editingQuestion.section === 'B') && (
+                      <option value="B">Isian Singkat</option>
+                    )}
+                    <option value="C">Essay / Uraian (6 Poin)</option>
                   </select>
                 </div>
                 <div>

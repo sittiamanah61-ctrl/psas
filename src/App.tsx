@@ -15,6 +15,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -202,14 +203,25 @@ function MainApp() {
     setView('portal');
   }, []);
 
-  // 2. Seed helper for default 45 DKV questions & global settings
+  // 2. Seed helper for default 40 DKV questions (35 PG + 5 Essay) & global settings
   const seedDefaultQuestionsToFirestore = useCallback(
     async (uid: string) => {
       try {
+        const existingSnap = await getDocs(collection(db, 'questions'));
+        const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+        const targetIds = new Set(INITIAL_DKV_QUESTIONS.map((q) => q.id));
+
         const batch = writeBatch(db);
+        // Remove any stale questions not in the 35 PG + 5 Essay bank (e.g., soal_41..soal_45)
+        for (const existingDoc of existingSnap.docs) {
+          if (!targetIds.has(existingDoc.id)) {
+            batch.delete(existingDoc.ref);
+          }
+        }
+
         for (const item of INITIAL_DKV_QUESTIONS) {
           const qRef = doc(db, 'questions', item.id);
-          batch.set(qRef, {
+          const mutableFields = {
             number: item.number,
             section: item.section,
             bab: item.bab.slice(0, BLUEPRINT_LIMITS.QUESTION_BAB_MAX),
@@ -222,10 +234,17 @@ function MainApp() {
             explanation: item.explanation.slice(0, BLUEPRINT_LIMITS.EXPLANATION_MAX),
             points: item.points,
             active: item.active,
-            createdBy: uid,
-            createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          });
+          };
+          if (existingIds.has(item.id)) {
+            batch.update(qRef, mutableFields);
+          } else {
+            batch.set(qRef, {
+              ...mutableFields,
+              createdBy: uid,
+              createdAt: serverTimestamp(),
+            });
+          }
         }
         const settingsRef = doc(db, 'examSettings', 'global');
         batch.set(settingsRef, {
@@ -286,6 +305,13 @@ function MainApp() {
             setQuestions(FALLBACK_QUESTIONS);
           }
           return;
+        }
+        const hasLegacyQuestions =
+          snapshot.docs.some((d) => d.id === 'soal_41' || d.id === 'soal_45') ||
+          snapshot.docs.some((d) => (d.data() as Question).section === 'B');
+        if (isAdminUser && !hasAutoSeeded && hasLegacyQuestions) {
+          setHasAutoSeeded(true);
+          void seedDefaultQuestionsToFirestore(user.uid);
         }
         const loaded: Question[] = snapshot.docs.map((d) => ({
           ...(d.data() as Omit<Question, 'id'>),
@@ -379,7 +405,7 @@ function MainApp() {
           absenNumber: absenNumber.slice(0, BLUEPRINT_LIMITS.ABSEN_MAX),
           status: 'in_progress' as const,
           answeredCount: 0,
-          totalQuestions: activeQuestions.length || 45,
+          totalQuestions: activeQuestions.length || 40,
           currentQuestionIndex: 0,
           violationCount: 0,
           lastViolationReason: '',
@@ -406,7 +432,7 @@ function MainApp() {
           absenNumber: absenNumber.slice(0, BLUEPRINT_LIMITS.ABSEN_MAX),
           status: 'in_progress',
           answeredCount: 0,
-          totalQuestions: activeQuestions.length || 45,
+          totalQuestions: activeQuestions.length || 40,
           currentQuestionIndex: 0,
           violationCount: 0,
           lastViolationReason: '',
@@ -621,9 +647,12 @@ function MainApp() {
     const uid = auth.currentUser?.uid;
     if (!uid) return;
     try {
+      const existingSnap = await getDocs(collection(db, 'questions'));
+      const existingIds = new Set(existingSnap.docs.map((d) => d.id));
       const batch = writeBatch(db);
       for (const q of list) {
-        batch.set(doc(db, 'questions', q.id), {
+        const qRef = doc(db, 'questions', q.id);
+        const mutableFields = {
           number: q.number,
           section: q.section,
           bab: q.bab.slice(0, BLUEPRINT_LIMITS.QUESTION_BAB_MAX),
@@ -636,10 +665,17 @@ function MainApp() {
           explanation: q.explanation.slice(0, BLUEPRINT_LIMITS.EXPLANATION_MAX),
           points: q.points,
           active: q.active,
-          createdBy: uid,
-          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (existingIds.has(q.id)) {
+          batch.update(qRef, mutableFields);
+        } else {
+          batch.set(qRef, {
+            ...mutableFields,
+            createdBy: uid,
+            createdAt: serverTimestamp(),
+          });
+        }
       }
       await batch.commit();
     } catch (err) {
